@@ -1,0 +1,612 @@
+using System;
+using System.Windows.Forms;
+using GTA;
+using GTA.Native;
+using GTA.Math;
+using System.Drawing;
+
+public class SupremeTrainer : Script
+{
+    // Menu State Variables
+    private bool isMenuOpen = false;
+    private int selectedIndex = 0;
+    private int scrollOffset = 0;
+    private const int MaxVisibleItems = 10; 
+    private MenuState currentState = MenuState.Main;
+
+    // Clothing Component Selector Variables
+    private int currentComponentIndex = 0;
+    private readonly string[] componentNames = {
+        "Head / Face", "Masks", "Hair Styles", "Gloves / Arms", 
+        "Pants / Lower", "Bags & Parachutes", "Shoes / Footwear", 
+        "Accessories / Necks", "Undershirts / Inner", "Armor Vests / Outer", 
+        "Decals & Badges", "Tops / Jackets"
+    };
+
+    // Clothing Props Selector Variables
+    private int currentPropIndex = 0;
+    private readonly int[] propIds = { 0, 1, 2, 6, 7 };
+    private readonly string[] propNames = {
+        "Hats / Helmets", "Glasses", "Ear Accessories", "Watches", "Bracelets"
+    };
+
+    // Continuous Feature Toggles (Player)
+    private bool isGodModeOn = false;
+    private bool isNeverWantedOn = false;
+    private bool isSuperJumpOn = false;
+    private bool isNoRagdollOn = false;
+    private bool isInvisibilityOn = false;
+    private bool isSuperSpeedOn = false;
+
+    // Continuous Feature Toggles (Weapons)
+    private bool isExplosiveAmmoOn = false;
+    private bool isFireAmmoOn = false;
+    private bool isExplosiveMeleeOn = false;
+
+    // Continuous Feature Toggles (Vehicles)
+    private bool isVehicleGodModeOn = false;
+    private bool isRainbowCarOn = false;
+    private bool isAutoRepairOn = false;
+    private int rainbowHue = 0;
+
+    // Screen Scale Calibration (1080p Canvas)
+    private const float ScreenWidth = 1920f;
+    private const float ScreenHeight = 1080f;
+
+    // Premium Theme Color Palette 
+    private readonly Color headerColor = Color.FromArgb(255, 180, 0, 0);       
+    private readonly Color bannerColor = Color.FromArgb(240, 15, 15, 15);     
+    private readonly Color backgroundColor = Color.FromArgb(200, 15, 15, 15); 
+    private readonly Color highlightColor = Color.FromArgb(255, 220, 220, 220); 
+    private readonly Color textNormalColor = Color.White;
+    private readonly Color textSelectedColor = Color.Black;
+
+    public enum MenuState
+    {
+        Main,
+        Player,
+        WeaponArsenal,
+        Vehicles,
+        Clothing,
+        Props,
+        Teleport,
+        Recovery
+    }
+
+    public SupremeTrainer()
+    {
+        Tick += OnTick;
+        KeyDown += OnKeyDown;
+    }
+
+    private void OnTick(object sender, EventArgs e)
+    {
+        ProcessContinuousFeatures();
+
+        if (isMenuOpen)
+        {
+            DrawMenu();
+
+            Game.DisableControlThisFrame(Control.PhoneUp);
+            Game.DisableControlThisFrame(Control.PhoneDown);
+            Game.DisableControlThisFrame(Control.PhoneLeft);
+            Game.DisableControlThisFrame(Control.PhoneRight);
+            Game.DisableControlThisFrame(Control.PhoneSelect);
+            Game.DisableControlThisFrame(Control.PhoneCancel);
+            Game.DisableControlThisFrame(Control.NextCamera);
+        }
+    }
+
+    private void OnKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.F5)
+        {
+            isMenuOpen = !isMenuOpen;
+            selectedIndex = 0;
+            scrollOffset = 0;
+        }
+
+        if (e.KeyCode == Keys.ShiftKey && Game.Player.Character.CurrentVehicle != null)
+        {
+            ApplyVehicleBoost();
+        }
+
+        if (isMenuOpen)
+        {
+            var optionsCount = GetOptionsForCurrentState().Length;
+
+            if (e.KeyCode == Keys.Up)
+            {
+                selectedIndex = (selectedIndex - 1 + optionsCount) % optionsCount;
+                AdjustScrollWindow(optionsCount);
+            }
+            if (e.KeyCode == Keys.Down)
+            {
+                selectedIndex = (selectedIndex + 1) % optionsCount;
+                AdjustScrollWindow(optionsCount);
+            }
+            if (e.KeyCode == Keys.Left)
+            {
+                HandleLeftRightNavigation(-1);
+            }
+            if (e.KeyCode == Keys.Right)
+            {
+                HandleLeftRightNavigation(1);
+            }
+            if (e.KeyCode == Keys.Enter)
+            {
+                ExecuteSelectedOption();
+            }
+        }
+    }
+
+    private void AdjustScrollWindow(int totalItems)
+    {
+        if (selectedIndex < scrollOffset)
+        {
+            scrollOffset = selectedIndex;
+        }
+        else if (selectedIndex >= scrollOffset + MaxVisibleItems)
+        {
+            scrollOffset = selectedIndex - MaxVisibleItems + 1;
+        }
+    }
+
+    private void HandleLeftRightNavigation(int direction)
+    {
+        Ped playerPed = Game.Player.Character;
+
+        if (currentState == MenuState.Clothing)
+        {
+            if (selectedIndex == 0) 
+            {
+                currentComponentIndex = (currentComponentIndex + direction + 12) % 12;
+            }
+            else if (selectedIndex == 1) 
+            {
+                int currentDrawable = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, playerPed, currentComponentIndex);
+                int maxDrawables = Function.Call<int>(Hash.GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, playerPed, currentComponentIndex);
+                int newDrawable = (currentDrawable + direction + maxDrawables) % maxDrawables;
+                Function.Call(Hash.SET_PED_COMPONENT_VARIATION, playerPed, currentComponentIndex, newDrawable, 0, 0);
+            }
+            else if (selectedIndex == 2) 
+            {
+                int currentDrawable = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, playerPed, currentComponentIndex);
+                int currentTexture = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, playerPed, currentComponentIndex);
+                int maxTextures = Function.Call<int>(Hash.GET_NUMBER_OF_PED_TEXTURE_VARIATIONS, playerPed, currentComponentIndex, currentDrawable);
+                int newTexture = (currentTexture + direction + maxTextures) % maxTextures;
+                Function.Call(Hash.SET_PED_COMPONENT_VARIATION, playerPed, currentComponentIndex, currentDrawable, newTexture, 0);
+            }
+        }
+        else if (currentState == MenuState.Props)
+        {
+            int propId = propIds[currentPropIndex];
+
+            if (selectedIndex == 0)
+            {
+                currentPropIndex = (currentPropIndex + direction + propIds.Length) % propIds.Length;
+            }
+            else if (selectedIndex == 1)
+            {
+                int currentPropDrawable = Function.Call<int>(Hash.GET_PED_PROP_INDEX, playerPed, propId);
+                int maxPropDrawables = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_DRAWABLE_VARIATIONS, playerPed, propId);
+                int newPropDrawable = (currentPropDrawable + direction + maxPropDrawables + 1) % (maxPropDrawables + 1);
+                
+                if (newPropDrawable == maxPropDrawables)
+                    Function.Call(Hash.CLEAR_PED_PROP, playerPed, propId);
+                else
+                    Function.Call(Hash.SET_PED_PROP_INDEX, playerPed, propId, newPropDrawable, 0, true);
+            }
+            else if (selectedIndex == 2)
+            {
+                int currentPropDrawable = Function.Call<int>(Hash.GET_PED_PROP_INDEX, playerPed, propId);
+                if (currentPropDrawable != -1)
+                {
+                    int currentPropTexture = Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, playerPed, propId);
+                    int maxPropTextures = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_TEXTURE_VARIATIONS, playerPed, propId, currentPropDrawable);
+                    int newPropTexture = (currentPropTexture + direction + maxPropTextures) % maxPropTextures;
+                    Function.Call(Hash.SET_PED_PROP_INDEX, playerPed, propId, currentPropDrawable, newPropTexture, true);
+                }
+            }
+        }
+    }
+
+    private void ProcessContinuousFeatures()
+    {
+        Ped playerPed = Game.Player.Character;
+
+        if (isGodModeOn)
+        {
+            playerPed.IsInvincible = true;
+            playerPed.Health = playerPed.MaxHealth;
+        }
+        else
+        {
+            playerPed.IsInvincible = false;
+        }
+
+        if (isNeverWantedOn)
+        {
+            Game.Player.WantedLevel = 0;
+        }
+
+        if (isSuperJumpOn)
+        {
+            Game.Player.SetSuperJumpThisFrame();
+        }
+
+        if (isNoRagdollOn)
+        {
+            Function.Call(Hash.SET_PED_CAN_RAGDOLL, playerPed, false);
+        }
+        else
+        {
+            Function.Call(Hash.SET_PED_CAN_RAGDOLL, playerPed, true);
+        }
+
+        if (isInvisibilityOn)
+        {
+            playerPed.IsVisible = false;
+        }
+        else if (!playerPed.IsVisible)
+        {
+            playerPed.IsVisible = true;
+        }
+
+        if (isSuperSpeedOn)
+        {
+            Game.Player.SetRunSpeedMultiplierThisFrame(1.49f);
+            Game.Player.SetSwimSpeedMultiplierThisFrame(1.49f);
+        }
+
+        if (isExplosiveAmmoOn) { Function.Call(Hash.SET_EXPLOSIVE_AMMO_THIS_FRAME, Game.Player); }
+        if (isFireAmmoOn) { Function.Call(Hash.SET_FIRE_AMMO_THIS_FRAME, Game.Player); }
+        if (isExplosiveMeleeOn) { Function.Call(Hash.SET_EXPLOSIVE_MELEE_THIS_FRAME, Game.Player); }
+
+        if (playerPed.CurrentVehicle != null)
+        {
+            Vehicle veh = playerPed.CurrentVehicle;
+
+            if (isVehicleGodModeOn)
+            {
+                veh.IsInvincible = true;
+                veh.CanEngineDegrade = false;
+                veh.CanWheelsBreak = false;
+            }
+
+            if (isAutoRepairOn)
+            {
+                veh.Repair();
+            }
+
+            if (isRainbowCarOn)
+            {
+                rainbowHue = (rainbowHue + 1) % 360;
+                Color rgbColor = ColorFromHSL(rainbowHue, 1.0, 0.5);
+                veh.CustomPrimaryColor = rgbColor;
+                veh.CustomSecondaryColor = rgbColor;
+            }
+        }
+    }
+
+    private void ApplyVehicleBoost()
+    {
+        Vehicle veh = Game.Player.Character.CurrentVehicle;
+        if (veh != null)
+        {
+            veh.Velocity += veh.ForwardVector * 20.0f;
+        }
+    }
+
+    private void DrawMenu()
+    {
+        var options = GetOptionsForCurrentState();
+        int totalItems = options.Length;
+        int visibleCount = Math.Min(totalItems, MaxVisibleItems);
+
+        int menuWidth = 320;
+        int headerHeight = 75;
+        int bannerHeight = 30;
+        int itemHeight = 38;
+        int footerHeight = 25;
+
+        int startX = 80;
+        int startY = 80;
+
+        DrawNativeRect(startX, startY, menuWidth, headerHeight, headerColor);
+        DrawNativeText("SUPREME", startX + 15, startY + 12, 0.75f, Color.White, 1, true);
+
+        int bannerY = startY + headerHeight;
+        DrawNativeRect(startX, bannerY, menuWidth, bannerHeight, bannerColor);
+        DrawNativeText(currentState.ToString().ToUpper() + " MENU", startX + 15, bannerY + 4, 0.30f, Color.DarkGray, 0, false);
+
+        int bodyY = bannerY + bannerHeight;
+        int bodyHeight = visibleCount * itemHeight;
+        DrawNativeRect(startX, bodyY, menuWidth, bodyHeight, backgroundColor);
+
+        for (int i = 0; i < visibleCount; i++)
+        {
+            int actualIndex = scrollOffset + i;
+            if (actualIndex >= totalItems) break;
+
+            int itemY = bodyY + (i * itemHeight);
+            bool isSelected = (actualIndex == selectedIndex);
+
+            if (isSelected)
+            {
+                DrawNativeRect(startX + 4, itemY + 3, menuWidth - 8, itemHeight - 6, highlightColor);
+                DrawNativeText(options[actualIndex], startX + 15, itemY + 6, 0.35f, textSelectedColor, 0, false);
+            }
+            else
+            {
+                DrawNativeText(options[actualIndex], startX + 15, itemY + 6, 0.35f, textNormalColor, 0, false);
+            }
+        }
+
+        int footerY = bodyY + bodyHeight;
+        DrawNativeRect(startX, footerY, menuWidth, footerHeight, bannerColor);
+        string counterText = $"{selectedIndex + 1} / ${totalItems}";
+        DrawNativeText(counterText, startX + menuWidth - 60, footerY + 2, 0.28f, Color.Gray, 0, false);
+    }
+
+    private string[] GetOptionsForCurrentState()
+    {
+        Ped playerPed = Game.Player.Character;
+
+        switch (currentState)
+        {
+            case MenuState.Main:
+                return new string[] { "Player Options  >", "Weapon Arsenal  >", "Vehicle Spawner  >", "Clothing Components  >", "Accessory Props  >", "Teleport Matrix  >", "Recovery  >", "~r~Close Menu" };
+            
+            case MenuState.Player:
+                return new string[] { 
+                    "God Mode: " + (isGodModeOn ? "~g~[ON]" : "~r~[OFF]"), 
+                    "Never Wanted: " + (isNeverWantedOn ? "~g~[ON]" : "~r~[OFF]"), 
+                    "Super Jump: " + (isSuperJumpOn ? "~g~[ON]" : "~r~[OFF]"), 
+                    "No Ragdoll: " + (isNoRagdollOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Invisibility: " + (isInvisibilityOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Super Speed: " + (isSuperSpeedOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Back" 
+                };
+
+            case MenuState.WeaponArsenal:
+                return new string[] { 
+                    "Give Base Safe Loadout", 
+                    "Max Ammo Current Weapon", 
+                    "Explosive Ammo: " + (isExplosiveAmmoOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Fire Ammo: " + (isFireAmmoOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Explosive Melee: " + (isExplosiveMeleeOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Back" 
+                };
+            
+            case MenuState.Vehicles:
+                return new string[] { 
+                    "Vehicle Invincibility: " + (isVehicleGodModeOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Rainbow Paint: " + (isRainbowCarOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Infinite Auto-Repair: " + (isAutoRepairOn ? "~g~[ON]" : "~r~[OFF]"),
+                    "Manual Speed Boost",
+                    "Spawn Adder", "Spawn Cheetah", "Spawn Zentorno", "Fix Current Vehicle", "Back" 
+                };
+
+            case MenuState.Clothing:
+                int currentDrawable = Function.Call<int>(Hash.GET_PED_DRAWABLE_VARIATION, playerPed, currentComponentIndex);
+                int maxDrawables = Function.Call<int>(Hash.GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS, playerPed, currentComponentIndex);
+                int currentTexture = Function.Call<int>(Hash.GET_PED_TEXTURE_VARIATION, playerPed, currentComponentIndex);
+                int maxTextures = Function.Call<int>(Hash.GET_NUMBER_OF_PED_TEXTURE_VARIATIONS, playerPed, currentComponentIndex, currentDrawable);
+
+                return new string[] {
+                    $"Component: < {componentNames[currentComponentIndex]} >",
+                    $"Drawable ID: < {currentDrawable} / {maxDrawables - 1} >",
+                    $"Texture ID: < {currentTexture} / {maxTextures - 1} >",
+                    "Randomize Components", "Back"
+                };
+
+            case MenuState.Props:
+                int propId = propIds[currentPropIndex];
+                int currentPropDrawable = Function.Call<int>(Hash.GET_PED_PROP_INDEX, playerPed, propId);
+                int maxPropDrawables = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_DRAWABLE_VARIATIONS, playerPed, propId);
+                int currentPropTexture = Function.Call<int>(Hash.GET_PED_PROP_TEXTURE_INDEX, playerPed, propId);
+                int maxPropTextures = Function.Call<int>(Hash.GET_NUMBER_OF_PED_PROP_TEXTURE_VARIATIONS, playerPed, propId, currentPropDrawable);
+
+                string drawableDisplay = currentPropDrawable == -1 ? "None" : currentPropDrawable.ToString();
+
+                return new string[] {
+                    $"Accessory Type: < {propNames[currentPropIndex]} >",
+                    $"Prop ID: < {drawableDisplay} / {maxPropDrawables - 1} >",
+                    $"Texture ID: < {currentPropTexture} / {maxPropTextures - 1} >",
+                    "Clear Selected Prop Types", "Back"
+                };
+
+            case MenuState.Teleport:
+                return new string[] { "Teleport to Waypoint", "Maze Bank Tower Roof", "Mount Chiliad Summit", "Los Santos International Airport", "Fort Zancudo Runway", "Diamond Casino Roof", "Back" };
+            
+            case MenuState.Recovery:
+                return new string[] { "Instant $10,000,000", "Full Health", "Full Armor", "Back" };
+            
+            default:
+                return new string[] { "Back" };
+        }
+    }
+
+    private void ExecuteSelectedOption()
+    {
+        var options = GetOptionsForCurrentState();
+        string selectedOption = options[selectedIndex];
+        Ped playerPed = Game.Player.Character;
+
+        if (currentState == MenuState.Main)
+        {
+            switch (selectedIndex)
+            {
+                case 0: ChangeState(MenuState.Player); break;
+                case 1: ChangeState(MenuState.WeaponArsenal); break;
+                case 2: ChangeState(MenuState.Vehicles); break;
+                case 3: ChangeState(MenuState.Clothing); break;
+                case 4: ChangeState(MenuState.Props); break;
+                case 5: ChangeState(MenuState.Teleport); break;
+                case 6: ChangeState(MenuState.Recovery); break;
+                case 7: isMenuOpen = false; break;
+            }
+        }
+        else if (currentState == MenuState.Player)
+        {
+            if (selectedOption.StartsWith("God Mode")) isGodModeOn = !isGodModeOn;
+            else if (selectedOption.StartsWith("Never Wanted")) isNeverWantedOn = !isNeverWantedOn;
+            else if (selectedOption.StartsWith("Super Jump")) isSuperJumpOn = !isSuperJumpOn;
+            else if (selectedOption.StartsWith("No Ragdoll")) isNoRagdollOn = !isNoRagdollOn;
+            else if (selectedOption.StartsWith("Invisibility")) isInvisibilityOn = !isInvisibilityOn;
+            else if (selectedOption.StartsWith("Super Speed")) isSuperSpeedOn = !isSuperSpeedOn;
+            else if (selectedOption == "Back") ChangeState(MenuState.Main);
+        }
+        else if (currentState == MenuState.WeaponArsenal)
+        {
+            if (selectedOption == "Give Base Safe Loadout")
+            {
+                WeaponHash[] safeWeapons = { WeaponHash.CarbineRifle, WeaponHash.Pistol, WeaponHash.MicroSMG, WeaponHash.PumpShotgun, WeaponHash.SniperRifle };
+                foreach (WeaponHash wp in safeWeapons)
+                {
+                    playerPed.Weapons.Give(wp, 9999, false, true);
+                }
+            }
+            else if (selectedOption == "Max Ammo Current Weapon" && playerPed.Weapons.Current != null)
+            {
+                playerPed.Weapons.Current.Ammo = playerPed.Weapons.Current.MaxAmmo;
+            }
+            else if (selectedOption.StartsWith("Explosive Ammo")) isExplosiveAmmoOn = !isExplosiveAmmoOn;
+            else if (selectedOption.StartsWith("Fire Ammo")) isFireAmmoOn = !isFireAmmoOn;
+            else if (selectedOption.StartsWith("Explosive Melee")) isExplosiveMeleeOn = !isExplosiveMeleeOn;
+            else if (selectedOption == "Back") ChangeState(MenuState.Main);
+        }
+        else if (currentState == MenuState.Vehicles)
+        {
+            Vector3 spawnPos = playerPed.Position + (playerPed.ForwardVector * 6.0f);
+            
+            if (selectedOption.StartsWith("Vehicle Invincibility")) isVehicleGodModeOn = !isVehicleGodModeOn;
+            else if (selectedOption.StartsWith("Rainbow Paint")) isRainbowCarOn = !isRainbowCarOn;
+            else if (selectedOption.StartsWith("Infinite Auto-Repair")) isAutoRepairOn = !isAutoRepairOn;
+            else if (selectedOption == "Manual Speed Boost") ApplyVehicleBoost();
+            else if (selectedOption == "Spawn Adder") SpawnVehicleSafe(VehicleHash.Adder, spawnPos);
+            else if (selectedOption == "Spawn Cheetah") SpawnVehicleSafe(VehicleHash.Cheetah, spawnPos);
+            else if (selectedOption == "Spawn Zentorno") SpawnVehicleSafe(VehicleHash.Zentorno, spawnPos);
+            else if (selectedOption == "Fix Current Vehicle" && playerPed.CurrentVehicle != null) playerPed.CurrentVehicle.Repair();
+            else if (selectedOption == "Back") ChangeState(MenuState.Main);
+        }
+        else if (currentState == MenuState.Clothing)
+        {
+            if (selectedOption == "Randomize Components") Function.Call(Hash.SET_PED_RANDOM_COMPONENT_VARIATION, playerPed, 0);
+            else if (selectedOption == "Back") ChangeState(MenuState.Main);
+        }
+        else if (currentState == MenuState.Props)
+        {
+            if (selectedOption == "Clear Selected Prop Types") Function.Call(Hash.CLEAR_PED_PROP, playerPed, propIds[currentPropIndex]);
+            else if (selectedOption == "Back") ChangeState(MenuState.Main);
+        }
+        else if (currentState == MenuState.Teleport)
+        {
+            Entity target = playerPed.CurrentVehicle != null ? (Entity)playerPed.CurrentVehicle : (Entity)playerPed;
+
+            if (selectedOption == "Teleport to Waypoint")
+            {
+                if (Game.IsWaypointActive)
+                {
+                    Vector3 wpPos = World.WaypointPosition;
+                    float groundZ = World.GetGroundHeight(wpPos);
+                    target.Position = new Vector3(wpPos.X, wpPos.Y, groundZ + 2.0f);
+                }
+            }
+            else if (selectedOption == "Maze Bank Tower Roof") target.Position = new Vector3(-75.0f, -818.0f, 326.0f);
+            else if (selectedOption == "Mount Chiliad Summit") target.Position = new Vector3(501.0f, 5604.0f, 797.0f);
+            else if (selectedOption == "Los Santos International Airport") target.Position = new Vector3(-1022.0f, -2922.0f, 13.9f);
+            else if (selectedOption == "Fort Zancudo Runway") target.Position = new Vector3(-3585.0f, 3288.0f, 18.0f);
+            else if (selectedOption == "Diamond Casino Roof") target.Position = new Vector3(910.0f, 44.0f, 116.0f);
+            else if (selectedOption == "Back") ChangeState(MenuState.Main);
+        }
+        else if (currentState == MenuState.Recovery)
+        {
+            switch (selectedOption)
+            {
+                case "Instant $10,000,000": Game.Player.Money += 10000000; break;
+                case "Full Health": playerPed.Health = playerPed.MaxHealth; break;
+                case "Full Armor": playerPed.Armor = 100; break;
+                case "Back": ChangeState(MenuState.Main); break;
+            }
+        }
+    }
+
+    private void ChangeState(MenuState newState)
+    {
+        currentState = newState;
+        selectedIndex = 0;
+        scrollOffset = 0;
+    }
+
+    private void SpawnVehicleSafe(VehicleHash vehicleHash, Vector3 position)
+    {
+        Model model = new Model(vehicleHash);
+        model.Request();
+        int timeout = 0;
+        while (!model.IsLoaded && timeout < 1000)
+        {
+            Script.Yield();
+            timeout++;
+        }
+
+        if (model.IsLoaded)
+        {
+            Vehicle vehicle = World.CreateVehicle(model, position, Game.Player.Character.Heading);
+            model.MarkAsNoLongerNeeded();
+            Game.Player.Character.SetIntoVehicle(vehicle, VehicleSeat.Driver);
+        }
+    }
+
+    private void DrawNativeRect(int xPixels, int yPixels, int widthPixels, int heightPixels, Color color)
+    {
+        float w = widthPixels / ScreenWidth;
+        float h = heightPixels / ScreenHeight;
+        float x = (xPixels / ScreenWidth) + (w / 2f);
+        float y = (yPixels / ScreenHeight) + (h / 2f);
+
+        Function.Call(Hash.DRAW_RECT, x, y, w, h, color.R, color.G, color.B, color.A);
+    }
+
+    private void DrawNativeText(string text, float xPixels, float yPixels, float scale, Color color, int font, bool center)
+    {
+        float x = xPixels / ScreenWidth;
+        float y = yPixels / ScreenHeight;
+
+        Function.Call(Hash.SET_TEXT_FONT, font);
+        Function.Call(Hash.SET_TEXT_SCALE, 0.0f, scale);
+        Function.Call(Hash.SET_TEXT_COLOUR, color.R, color.G, color.B, color.A);
+        Function.Call(Hash.SET_TEXT_CENTRE, center ? 1 : 0);
+        Function.Call(Hash.BEGIN_TEXT_COMMAND_DISPLAY_TEXT, "STRING");
+        Function.Call(Hash.ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME, text);
+        Function.Call(Hash.END_TEXT_COMMAND_DISPLAY_TEXT, x, y);
+    }
+
+    private Color ColorFromHSL(double h, double s, double l)
+    {
+        double r = l, g = l, b = l;
+        double v = (l <= 0.5) ? (l * (1.0 + s)) : (l + s - l * s);
+        if (v > 0)
+        {
+            double m = l + l - v;
+            double sv = (v - m) / v;
+            h *= 6.0;
+            int sextant = (int)h;
+            double fract = h - sextant;
+            double vsf = v * sv * fract;
+            double mid1 = m + vsf;
+            double mid2 = v - vsf;
+            switch (sextant)
+            {
+                case 0: r = v; g = mid1; b = m; break;
+                case 1: r = mid2; g = v; b = m; break;
+                case 2: r = m; g = v; b = mid1; break;
+                case 3: r = m; g = mid2; b = v; break;
+                case 4: r = mid1; g = m; b = v; break;
+                case 5: r = v; g = m; b = mid2; break;
+            }
+        }
+        return Color.FromArgb(255, (int)(r * 255), (int)(g * 255), (int)(b * 255));
+    }
+}
